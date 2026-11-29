@@ -33,6 +33,9 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GMAIL_SENDER: ${{ secrets.GMAIL_SENDER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_RECEIVER: ${{ secrets.GMAIL_RECEIVER }}
           SEND_TEST: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
           IS_DAILY_CRON: ${{ github.event.schedule == '0 4 * * 1-5' && 'true' || 'false' }}
         run: |

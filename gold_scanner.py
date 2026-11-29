@@ -1,6 +1,9 @@
 import os
 import sys
 import time
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 import requests
 from datetime import datetime, timezone, timedelta
 import pandas as pd
@@ -73,6 +76,40 @@ def send_telegram(msg, target_chat_id=None):
     except Exception as e:
         print("❌ Telegram fallback request failed:", e)
         return False
+
+def send_gmail(subject, body):
+    """Sends an instant email alert to Gmail inbox."""
+    sender_email = os.environ.get("GMAIL_SENDER", "").strip().strip('"').strip("'")
+    app_password = os.environ.get("GMAIL_APP_PASSWORD", "").strip().strip('"').strip("'").replace(" ", "")
+    receiver_email = os.environ.get("GMAIL_RECEIVER", "").strip().strip('"').strip("'") or sender_email
+    
+    if not sender_email or not app_password:
+        return False
+
+    try:
+        clean_body = body.replace("*", "").replace("_", "").replace("`", "")
+        msg = MIMEMultipart()
+        msg['From'] = f"Gold Trading Alert <{sender_email}>"
+        msg['To'] = receiver_email
+        msg['Subject'] = subject
+        msg.attach(MIMEText(clean_body, 'plain'))
+        
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12) as server:
+            server.login(sender_email, app_password)
+            server.send_message(msg)
+        print(f"✅ Gmail alert sent successfully to {receiver_email}!")
+        log_step_summary(f"> ✅ **Gmail Delivery**: Sent successfully to `{receiver_email}`!")
+        return True
+    except Exception as e:
+        print(f"⚠️ Gmail send error: {e}")
+        log_step_summary(f"> ⚠️ **Gmail Send Notice**: `{e}`")
+        return False
+
+def broadcast_alert(subject, msg, target_chat_id=None):
+    """Delivers alerts simultaneously to BOTH Telegram AND Gmail!"""
+    telegram_delivered = send_telegram(msg, target_chat_id=target_chat_id)
+    gmail_delivered = send_gmail(subject, msg)
+    return telegram_delivered or gmail_delivered
 
 def fetch_market_data():
     """Fetches 1H and 15M Gold market data and evaluates trend bias."""
@@ -152,7 +189,6 @@ def fetch_market_data():
             c_high = float(candle['High'])
             c_close = float(candle['Close'])
             
-            # Convert timestamp to Karachi PKT (UTC+5)
             c_time = candle.name
             if hasattr(c_time, "tzinfo") and c_time.tzinfo is not None:
                 c_pkt = c_time.astimezone(PKT)
@@ -252,8 +288,9 @@ def check_user_messages_and_reply(mkt, last_offset=0):
         return last_offset
 
 def send_daily_briefing(mkt):
-    """Sends the daily market briefing in Karachi Time (PKT)."""
+    """Sends the daily market briefing in Karachi Time (PKT) to BOTH Telegram and Gmail."""
     today_str = get_karachi_time().strftime('%A, %b %d, %Y (%I:%M %p PKT)')
+    subject = f"🌅 Daily Gold Market Briefing - {today_str}"
     msg = (
         f"🌅 *DAILY GOLD (XAU/USD) MARKET BRIEFING*\n"
         f"📅 *Date:* {today_str}\n\n"
@@ -270,20 +307,24 @@ def send_daily_briefing(mkt):
         f"• Target quick 1:2.5 Risk-to-Reward on clean moves.\n\n"
         f"🤖 *Bot Status:* 24/7 Cloud scanner is active and watching. Send *update* anytime!"
     )
-    return send_telegram(msg)
+    return broadcast_alert(subject, msg)
 
 def run_continuous_scanner():
-    """Runs a 14-minute continuous cloud scanning session."""
+    """Runs a 14-minute continuous cloud scanning session with dual Telegram + Gmail alerts."""
     token, chat_id = get_telegram_creds()
     masked_token = (token[:6] + "..." + token[-4:]) if len(token) > 10 else ("EMPTY" if not token else "INVALID")
     masked_chat = (chat_id[:3] + "..." + chat_id[-2:]) if len(chat_id) > 5 else (chat_id if chat_id else "EMPTY")
+
+    gmail_sender = os.environ.get("GMAIL_SENDER", "").strip()
+    masked_gmail = (gmail_sender[:3] + "..." + gmail_sender[gmail_sender.find("@"):]) if "@" in gmail_sender else ("NOT CONFIGURED" if not gmail_sender else "CONFIGURED")
 
     karachi_start = get_karachi_time().strftime('%Y-%m-%d %I:%M:%S %p')
 
     print(f"==================================================")
     print(f"📊 Gold (XAU/USD) 24/7 Continuous Cloud Scanner Starting")
     print(f"Time: {karachi_start} PKT (Karachi Time)")
-    print(f"Token Configured: {bool(token)} ({masked_token}) | Chat ID: {bool(chat_id)} ({masked_chat})")
+    print(f"Telegram Token: {masked_token} | Chat ID: {masked_chat}")
+    print(f"Gmail Alerts: {masked_gmail}")
     print(f"==================================================")
 
     # Initial Market Fetch
@@ -302,6 +343,7 @@ def run_continuous_scanner():
 - ⏰ **Scan Time (Karachi):** `{karachi_start} PKT`
 - 🔑 **TELEGRAM_TOKEN Secret:** `{'Configured (' + masked_token + ')' if token else '❌ MISSING from Secrets'}`
 - 💬 **TELEGRAM_CHAT_ID Secret:** `{'Configured (' + masked_chat + ')' if chat_id else '❌ MISSING from Secrets'}`
+- 📧 **GMAIL_SENDER Secret:** `{'Configured (' + masked_gmail + ')' if gmail_sender else '⚪ Not configured (Optional)'}`
 - 💰 **Current Gold Price:** `${mkt['current_price']:.2f}`
 - ⚖️ **Alignment:** `{mkt['alignment_text']}`
 - 📌 **Strategy Condition:** `{mkt['status_msg']}`
@@ -315,7 +357,7 @@ def run_continuous_scanner():
         print(f"Triggering briefing: is_daily_cron={is_daily_cron}, is_test_run={is_test_run}")
         briefing_delivered = send_daily_briefing(mkt)
         if is_test_run and not briefing_delivered:
-            print("❌ Manual Test Dispatch failed to deliver Telegram message.")
+            print("❌ Manual Test Dispatch failed to deliver alert.")
             sys.exit(1)
 
     # 2. Continuous 14-Minute Active Listener & Scanner Loop
@@ -326,7 +368,7 @@ def run_continuous_scanner():
     last_offset = 0
 
     print(f"🚀 Entering active live listener loop for {TOTAL_LOOP_SECONDS // 60} minutes...")
-    print("Listening for Telegram commands (update, status, etc.) in real time!")
+    print("Listening for Telegram commands and scanning for Trade Setups...")
 
     while time.time() - start_time < TOTAL_LOOP_SECONDS:
         try:
@@ -341,7 +383,7 @@ def run_continuous_scanner():
                     mkt = fresh_mkt
                     print(f"[{get_karachi_time().strftime('%I:%M:%S %p')} PKT] Price: ${mkt['current_price']:.2f} | {mkt['alignment_text']}")
 
-                # C. Check Confirmed Trade Signals
+                # C. Check Confirmed Trade Signals (Delivered to BOTH Telegram AND Gmail!)
                 rr = 2.5
                 if mkt['aligned_bullish'] and mkt['swept_bullish']:
                     signal_key = f"BUY_{mkt['sweep_time']}"
@@ -349,6 +391,7 @@ def run_continuous_scanner():
                         entry = mkt['current_price']
                         sl = (mkt['sweep_low'] or (entry - 5.0)) - 1.0
                         tp = entry + (entry - sl) * rr
+                        subject = f"🚀 CONFIRMED GOLD BUY (LONG) @ ${entry:.2f}"
                         msg = (
                             f"🚀 *CONFIRMED GOLD BUY (LONG) SIGNAL*\n\n"
                             f"💰 *Entry Price:* ${entry:.2f}\n"
@@ -357,7 +400,7 @@ def run_continuous_scanner():
                             f"⚖️ *Risk/Reward:* 1 : 2.5\n"
                             f"📌 *Setup:* 1H & 15M Bullish Aligned + Sweep at {mkt['sweep_time']}"
                         )
-                        send_telegram(msg)
+                        broadcast_alert(subject, msg)
                         last_signal_sent = signal_key
 
                 elif mkt['aligned_bearish'] and mkt['swept_bearish']:
@@ -366,6 +409,7 @@ def run_continuous_scanner():
                         entry = mkt['current_price']
                         sl = (mkt['sweep_high'] or (entry + 5.0)) + 1.0
                         tp = entry - (sl - entry) * rr
+                        subject = f"🔻 CONFIRMED GOLD SELL (SHORT) @ ${entry:.2f}"
                         msg = (
                             f"🔻 *CONFIRMED GOLD SELL (SHORT) SIGNAL*\n\n"
                             f"💰 *Entry Price:* ${entry:.2f}\n"
@@ -374,7 +418,7 @@ def run_continuous_scanner():
                             f"⚖️ *Risk/Reward:* 1 : 2.5\n"
                             f"📌 *Setup:* 1H & 15M Bearish Aligned + Sweep at {mkt['sweep_time']}"
                         )
-                        send_telegram(msg)
+                        broadcast_alert(subject, msg)
                         last_signal_sent = signal_key
 
                 last_market_fetch_time = now
