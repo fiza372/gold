@@ -24,7 +24,7 @@ def log_step_summary(content):
             with open(summary_file, "a", encoding="utf-8") as f:
                 f.write(content + "\n\n")
         except Exception as e:
-            print("Failed to write to GITHUB_STEP_SUMMARY:", e)
+            print("Failed to write to GITHUB_STEP_SUMMARY:", e, flush=True)
 
 def get_telegram_creds():
     token = os.environ.get("TELEGRAM_TOKEN", "").strip().strip('"').strip("'")
@@ -37,12 +37,12 @@ def send_telegram(msg, target_chat_id=None):
     
     if not token:
         err = "❌ Error: TELEGRAM_TOKEN secret is missing or empty in GitHub Settings!"
-        print(err)
+        print(err, flush=True)
         log_step_summary("> ❌ **Telegram Error**: `TELEGRAM_TOKEN` secret is NOT set or empty in GitHub Secrets.")
         return False
     if not recipient:
         err = "❌ Error: TELEGRAM_CHAT_ID secret is missing or empty in GitHub Settings!"
-        print(err)
+        print(err, flush=True)
         log_step_summary("> ❌ **Telegram Error**: `TELEGRAM_CHAT_ID` secret is NOT set or empty in GitHub Secrets.")
         return False
 
@@ -54,12 +54,12 @@ def send_telegram(msg, target_chat_id=None):
         payload = {"chat_id": recipient, "text": msg, "parse_mode": "Markdown"}
         r = requests.post(url, json=payload, headers=headers, timeout=12)
         if r.status_code == 200:
-            print(f"✅ Telegram message delivered successfully to chat {recipient}!")
+            print(f"✅ Telegram message delivered successfully to chat {recipient}!", flush=True)
             return True
         else:
-            print(f"⚠️ Telegram Markdown send failed ({r.status_code}): {r.text}. Retrying with plain text...")
+            print(f"⚠️ Telegram Markdown send failed ({r.status_code}): {r.text}. Retrying with plain text...", flush=True)
     except Exception as e:
-        print(f"⚠️ Telegram request exception: {e}. Retrying with plain text...")
+        print(f"⚠️ Telegram request exception: {e}. Retrying with plain text...", flush=True)
 
     # Try 2: Plain-text fallback
     try:
@@ -67,14 +67,14 @@ def send_telegram(msg, target_chat_id=None):
         payload_plain = {"chat_id": recipient, "text": clean_text}
         r2 = requests.post(url, json=payload_plain, headers=headers, timeout=12)
         if r2.status_code == 200:
-            print(f"✅ Telegram message delivered (plain text fallback) to chat {recipient}!")
+            print(f"✅ Telegram message delivered (plain text fallback) to chat {recipient}!", flush=True)
             return True
         else:
             err_msg = f"❌ Telegram API returned Error {r2.status_code}: {r2.text}"
-            print(err_msg)
+            print(err_msg, flush=True)
             return False
     except Exception as e:
-        print("❌ Telegram fallback request failed:", e)
+        print("❌ Telegram fallback request failed:", e, flush=True)
         return False
 
 def send_gmail(subject, body):
@@ -83,9 +83,14 @@ def send_gmail(subject, body):
     app_password = os.environ.get("GMAIL_APP_PASSWORD", "").strip().strip('"').strip("'").replace(" ", "")
     receiver_email = os.environ.get("GMAIL_RECEIVER", "").strip().strip('"').strip("'") or sender_email
     
-    if not sender_email or not app_password:
+    if not sender_email:
+        print("❌ Gmail Error: GMAIL_SENDER secret is empty or missing in GitHub Secrets!", flush=True)
+        return False
+    if not app_password:
+        print("❌ Gmail Error: GMAIL_APP_PASSWORD secret is empty or missing in GitHub Secrets!", flush=True)
         return False
 
+    print(f"📧 Sending Gmail alert from {sender_email} to {receiver_email}...", flush=True)
     try:
         clean_body = body.replace("*", "").replace("_", "").replace("`", "")
         msg = MIMEMultipart()
@@ -97,11 +102,16 @@ def send_gmail(subject, body):
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12) as server:
             server.login(sender_email, app_password)
             server.send_message(msg)
-        print(f"✅ Gmail alert sent successfully to {receiver_email}!")
+        print(f"✅ Gmail alert sent successfully to {receiver_email}!", flush=True)
         log_step_summary(f"> ✅ **Gmail Delivery**: Sent successfully to `{receiver_email}`!")
         return True
+    except smtplib.SMTPAuthenticationError as auth_err:
+        print(f"❌ Gmail Authentication Error (535): {auth_err}", flush=True)
+        print("💡 Cause: Google rejected the password! Make sure you generated a 16-letter App Password at https://myaccount.google.com/apppasswords (NOT your regular Gmail password).", flush=True)
+        log_step_summary(f"> ❌ **Gmail Auth Error**: Google rejected the password. Please verify the 16-letter App Password from `myaccount.google.com/apppasswords`.")
+        return False
     except Exception as e:
-        print(f"⚠️ Gmail send error: {e}")
+        print(f"⚠️ Gmail send error: {e}", flush=True)
         log_step_summary(f"> ⚠️ **Gmail Send Notice**: `{e}`")
         return False
 
@@ -231,7 +241,7 @@ def fetch_market_data():
             "status_msg": status_msg
         }
     except Exception as e:
-        print("Error fetching market data:", e)
+        print("Error fetching market data:", e, flush=True)
         return None
 
 def check_user_messages_and_reply(mkt, last_offset=0):
@@ -266,7 +276,7 @@ def check_user_messages_and_reply(mkt, last_offset=0):
             text = msg_obj.get("text", "").strip()
 
             if sender_id and text:
-                print(f"📩 Incoming command '{text}' from Telegram chat {sender_id}!")
+                print(f"📩 Incoming command '{text}' from Telegram chat {sender_id}!", flush=True)
                 karachi_now = get_karachi_time().strftime('%Y-%m-%d %I:%M:%S %p')
                 reply_msg = (
                     f"📊 *GOLD (XAU/USD) LIVE STATUS REPORT*\n"
@@ -284,7 +294,7 @@ def check_user_messages_and_reply(mkt, last_offset=0):
 
         return new_offset
     except Exception as e:
-        print("Telegram polling exception:", e)
+        print("Telegram polling exception:", e, flush=True)
         return last_offset
 
 def send_daily_briefing(mkt):
@@ -320,22 +330,22 @@ def run_continuous_scanner():
 
     karachi_start = get_karachi_time().strftime('%Y-%m-%d %I:%M:%S %p')
 
-    print(f"==================================================")
-    print(f"📊 Gold (XAU/USD) 24/7 Continuous Cloud Scanner Starting")
-    print(f"Time: {karachi_start} PKT (Karachi Time)")
-    print(f"Telegram Token: {masked_token} | Chat ID: {masked_chat}")
-    print(f"Gmail Alerts: {masked_gmail}")
-    print(f"==================================================")
+    print(f"==================================================", flush=True)
+    print(f"📊 Gold (XAU/USD) 24/7 Continuous Cloud Scanner Starting", flush=True)
+    print(f"Time: {karachi_start} PKT (Karachi Time)", flush=True)
+    print(f"Telegram Token: {masked_token} | Chat ID: {masked_chat}", flush=True)
+    print(f"Gmail Alerts: {masked_gmail}", flush=True)
+    print(f"==================================================", flush=True)
 
     # Initial Market Fetch
     mkt = fetch_market_data()
     if not mkt:
-        print("Initial market data fetch failed. Retrying in 10s...")
+        print("Initial market data fetch failed. Retrying in 10s...", flush=True)
         time.sleep(10)
         mkt = fetch_market_data()
 
     if not mkt:
-        print("Market data unavailable currently.")
+        print("Market data unavailable currently.", flush=True)
         log_step_summary("> ⚠️ Market data unavailable currently from data feed.")
         return
 
@@ -354,10 +364,10 @@ def run_continuous_scanner():
     is_test_run = os.environ.get("SEND_TEST", "").lower() in ["true", "1", "yes"]
 
     if is_daily_cron or is_test_run:
-        print(f"Triggering briefing: is_daily_cron={is_daily_cron}, is_test_run={is_test_run}")
+        print(f"Triggering briefing: is_daily_cron={is_daily_cron}, is_test_run={is_test_run}", flush=True)
         briefing_delivered = send_daily_briefing(mkt)
         if is_test_run and not briefing_delivered:
-            print("❌ Manual Test Dispatch failed to deliver alert.")
+            print("❌ Manual Test Dispatch failed to deliver alert.", flush=True)
             sys.exit(1)
 
     # 2. Continuous 14-Minute Active Listener & Scanner Loop
@@ -367,8 +377,8 @@ def run_continuous_scanner():
     last_signal_sent = ""
     last_offset = 0
 
-    print(f"🚀 Entering active live listener loop for {TOTAL_LOOP_SECONDS // 60} minutes...")
-    print("Listening for Telegram commands and scanning for Trade Setups...")
+    print(f"🚀 Entering active live listener loop for {TOTAL_LOOP_SECONDS // 60} minutes...", flush=True)
+    print("Listening for Telegram commands and scanning for Trade Setups...", flush=True)
 
     while time.time() - start_time < TOTAL_LOOP_SECONDS:
         try:
@@ -381,7 +391,7 @@ def run_continuous_scanner():
                 fresh_mkt = fetch_market_data()
                 if fresh_mkt:
                     mkt = fresh_mkt
-                    print(f"[{get_karachi_time().strftime('%I:%M:%S %p')} PKT] Price: ${mkt['current_price']:.2f} | {mkt['alignment_text']}")
+                    print(f"[{get_karachi_time().strftime('%I:%M:%S %p')} PKT] Price: ${mkt['current_price']:.2f} | {mkt['alignment_text']}", flush=True)
 
                 # C. Check Confirmed Trade Signals (Delivered to BOTH Telegram AND Gmail!)
                 rr = 2.5
@@ -427,10 +437,10 @@ def run_continuous_scanner():
             time.sleep(2)
 
         except Exception as loop_err:
-            print("Scanner loop exception:", loop_err)
+            print("Scanner loop exception:", loop_err, flush=True)
             time.sleep(4)
 
-    print(f"\n✅ 14-Minute scanning cycle completed successfully. Handing over to next scheduled run.")
+    print(f"\n✅ 14-Minute scanning cycle completed successfully. Handing over to next scheduled run.", flush=True)
 
 if __name__ == '__main__':
     run_continuous_scanner()
